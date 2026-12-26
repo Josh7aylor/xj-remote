@@ -72,23 +72,31 @@ function draw(){for(const k of['lights','spare']){$(k).classList.toggle('on',!!s
 function heard(t){for(const l of t.trim().split('\n')){const m=/^(\w+) (on|off)$/i.exec(l.trim());if(!m)continue;const k=m[1].toLowerCase(),on=m[2].toLowerCase()==='on';if(!ids.includes(k))continue;
  if(k in st)st[k]=on;else if(on){const s=$('scene');s.classList.remove('flash');void s.getBoundingClientRect();s.classList.add('flash')}
  if(wait===k)done();say(k in st?`${m[1]} ${on?'on':'off'}`:k==='lock'?'Lock sent':'Unlock sent');draw()}}
-function lost(){rx=null;done();st.lights=st.spare=null;say('Disconnected. Tap Reconnect when you are close.');draw()}
-async function connect(){if(demo||busy||rx)return;busy=true;say('Pick Jeep-Test, then enter the PIN if asked.');draw();
- try{if(!dev){dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});dev.addEventListener('gattserverdisconnected',lost)}
+function lost(){rx=null;done();st.lights=st.spare=null;say('Disconnected. Trying to reconnect…');draw();schedule()}
+let retry;
+function schedule(){clearTimeout(retry);retry=setTimeout(()=>{if(dev&&!rx&&!busy)connect(true)},5000)}
+function watch(d){d.addEventListener('gattserverdisconnected',lost)}
+async function connect(automatic=false){if(demo||busy||rx)return;busy=true;say('Pick Jeep-Test, then enter the PIN if asked.');draw();
+ try{if(!dev){if(automatic){busy=false;draw();return}dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});watch(dev)}
   const s=await(await dev.gatt.connect()).getPrimaryService(U(1)),tx=await s.getCharacteristic(U(3));
   tx.addEventListener('characteristicvaluechanged',e=>heard(new TextDecoder().decode(e.target.value)));await tx.startNotifications();rx=await s.getCharacteristic(U(2));say('Connected and ready.')}
  catch(e){rx=null;try{dev?.gatt.disconnect()}catch{}say(e.name==='NotFoundError'?'No board picked. Tap Connect to try again.':'Could not connect. Close other Bluetooth apps, move closer and try again.')}
- busy=false;draw()}
+ busy=false;draw();if(automatic&&!rx)schedule()}
 async function press(k){if(wait)return;if(demo)return heard(`${k[0].toUpperCase()+k.slice(1)} ${k in st&&st[k]?'off':'ON'}`);
  if(!rx){say('Not connected yet. Tap Connect first.');return}
  wait=k;$(k).classList.add('wait');timer=setTimeout(()=>{done();say('No reply from the board, so it may not have worked.')},2500);
  const d=new TextEncoder().encode(k+'\n');try{await(rx.writeValueWithResponse?rx.writeValueWithResponse(d):rx.writeValue(d))}catch{done();say('That did not send. Check the PIN was accepted, then reconnect.')}}
-ids.forEach(k=>$(k).addEventListener('click',()=>press(k)));$('link').addEventListener('click',connect);
+ids.forEach(k=>$(k).addEventListener('click',()=>press(k)));$('link').addEventListener('click',()=>connect());
 const paints=[['Red','#8d1f24'],['Forest green','#1f4a3a'],['White','#e9e4da'],['Black','#26222a'],['Blue','#24497d'],['Silver','#9a9da3']];
 let c='#8d1f24';try{c=localStorage.getItem('paint')||c}catch{}
 const paint=v=>{c=v;document.documentElement.style.setProperty('--paint',v);document.querySelectorAll('.p').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));try{localStorage.setItem('paint',v)}catch{}};
 $('paint').innerHTML=paints.map(([n,v])=>`<button class="p" type="button" data-v="${v}" aria-label="${n}" style="--c:${v}"><i></i></button>`).join('');
 $('paint').addEventListener('click',e=>{const b=e.target.closest('.p');if(b)paint(b.dataset.v)});paint(c);
+async function restore(){
+ if(demo||!navigator.bluetooth.getDevices)return;
+ try{const devices=await navigator.bluetooth.getDevices();const matches=devices.filter(d=>d.name==='Jeep-Test');if(matches.length===1){dev=matches[0];watch(dev);await connect(true)}}catch(e){console.info('Bluetooth restore unavailable',e)}
+}
+restore();
 say(demo?'Preview only: this browser cannot use Bluetooth. Open the page in Bluefy to control the board.':'Tap Connect when you are near the board.');draw();
 if('serviceWorker'in navigator&&window.top===window&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }</script></body></html>
