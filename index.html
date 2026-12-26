@@ -77,10 +77,15 @@ let retry;
 function schedule(){clearTimeout(retry);retry=setTimeout(()=>{if(dev&&!rx&&!busy)connect(true)},5000)}
 function watch(d){d.addEventListener('gattserverdisconnected',lost)}
 async function connect(automatic=false){if(demo||busy||rx)return;busy=true;say(automatic?'Reconnecting to Jeep…':'Connecting to Jeep…');draw();
- try{if(!dev){if(automatic){busy=false;draw();return}dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});watch(dev)}
+ try{if(!automatic){
+   clearTimeout(retry);
+   const selected=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});
+   if(dev&&dev!==selected){dev.removeEventListener('gattserverdisconnected',lost);try{dev.gatt.disconnect()}catch{}}
+   if(dev!==selected){dev=selected;watch(dev)}
+  }else if(!dev){busy=false;draw();return}
   const s=await(await dev.gatt.connect()).getPrimaryService(U(1)),tx=await s.getCharacteristic(U(3));
   tx.addEventListener('characteristicvaluechanged',e=>heard(new TextDecoder().decode(e.target.value)));await tx.startNotifications();rx=await s.getCharacteristic(U(2));try{localStorage.setItem('jeepDeviceId',dev.id)}catch{}say('Connected and ready.')}
- catch(e){rx=null;try{dev?.gatt.disconnect()}catch{}say(e.name==='NotFoundError'?'No board picked. Tap Connect to try again.':'Could not connect. Close other Bluetooth apps, move closer and try again.')}
+ catch(e){rx=null;try{dev?.gatt.disconnect()}catch{}say(e.name==='NotFoundError'?'No board picked. Tap Reconnect or Connect to try again.':('Connection failed ('+(e.name||'Bluetooth error')+'). Tap Reconnect to choose the board again.'))}
  busy=false;draw();if(automatic&&!rx)schedule()}
 async function press(k){if(wait)return;if(demo)return heard(`${k[0].toUpperCase()+k.slice(1)} ${k in st&&st[k]?'off':'ON'}`);
  if(!rx){say('Not connected yet. Tap Connect first.');return}
