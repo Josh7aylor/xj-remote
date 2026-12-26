@@ -1,11 +1,28 @@
-// Keeps a copy of the page so it opens without a signal. Uses the network first, so updates still arrive.
-const NAME = 'xj-remote-1';
-self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.add('./')).then(() => self.skipWaiting())));
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('xj-remote-') && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+// Cache only this app's shell. Network first, with offline fallback.
+const NAME = 'xj-remote-2';
+const SHELL = ['./', './bluetooth-link.js'];
+self.addEventListener('install', e => e.waitUntil(
+  caches.open(NAME).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())
+));
+self.addEventListener('activate', e => e.waitUntil(
+  caches.keys().then(keys => Promise.all(keys
+    .filter(k => k.startsWith('xj-remote-') && k !== NAME)
+    .map(k => caches.delete(k)))).then(() => self.clients.claim())
+));
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(fetch(e.request).then(r => {
-    if (r.ok || r.type === 'opaque') { const copy = r.clone(); e.waitUntil(caches.open(NAME).then(c => c.put(e.request, copy))); }
-    return r;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || Response.error())));
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(NAME);
+    try {
+      const response = await fetch(e.request);
+      if (response.ok) {
+        try { await cache.put(e.request, response.clone()); } catch {}
+      }
+      return response;
+    } catch {
+      return await cache.match(e.request) ||
+        (e.request.mode === 'navigate' && await cache.match('./')) || Response.error();
+    }
+  })());
 });
