@@ -76,10 +76,10 @@ function lost(){rx=null;done();st.lights=st.spare=null;say('Disconnected. Trying
 let retry;
 function schedule(){clearTimeout(retry);retry=setTimeout(()=>{if(dev&&!rx&&!busy)connect(true)},5000)}
 function watch(d){d.addEventListener('gattserverdisconnected',lost)}
-async function connect(automatic=false){if(demo||busy||rx)return;busy=true;say('Pick Jeep-Test, then enter the PIN if asked.');draw();
+async function connect(automatic=false){if(demo||busy||rx)return;busy=true;say(automatic?'Reconnecting to Jeep…':'Connecting to Jeep…');draw();
  try{if(!dev){if(automatic){busy=false;draw();return}dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});watch(dev)}
   const s=await(await dev.gatt.connect()).getPrimaryService(U(1)),tx=await s.getCharacteristic(U(3));
-  tx.addEventListener('characteristicvaluechanged',e=>heard(new TextDecoder().decode(e.target.value)));await tx.startNotifications();rx=await s.getCharacteristic(U(2));say('Connected and ready.')}
+  tx.addEventListener('characteristicvaluechanged',e=>heard(new TextDecoder().decode(e.target.value)));await tx.startNotifications();rx=await s.getCharacteristic(U(2));try{localStorage.setItem('jeepDeviceId',dev.id)}catch{}say('Connected and ready.')}
  catch(e){rx=null;try{dev?.gatt.disconnect()}catch{}say(e.name==='NotFoundError'?'No board picked. Tap Connect to try again.':'Could not connect. Close other Bluetooth apps, move closer and try again.')}
  busy=false;draw();if(automatic&&!rx)schedule()}
 async function press(k){if(wait)return;if(demo)return heard(`${k[0].toUpperCase()+k.slice(1)} ${k in st&&st[k]?'off':'ON'}`);
@@ -92,11 +92,27 @@ let c='#8d1f24';try{c=localStorage.getItem('paint')||c}catch{}
 const paint=v=>{c=v;document.documentElement.style.setProperty('--paint',v);document.querySelectorAll('.p').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));try{localStorage.setItem('paint',v)}catch{}};
 $('paint').innerHTML=paints.map(([n,v])=>`<button class="p" type="button" data-v="${v}" aria-label="${n}" style="--c:${v}"><i></i></button>`).join('');
 $('paint').addEventListener('click',e=>{const b=e.target.closest('.p');if(b)paint(b.dataset.v)});paint(c);
+let restoreRunning=false;
 async function restore(){
- if(demo||!navigator.bluetooth.getDevices)return;
- try{const devices=await navigator.bluetooth.getDevices();const matches=devices.filter(d=>d.name==='Jeep-Test');if(matches.length===1){dev=matches[0];watch(dev);await connect(true)}}catch(e){console.info('Bluetooth restore unavailable',e)}
+ if(demo||busy||rx||restoreRunning)return;
+ if(typeof navigator.bluetooth.getDevices!=='function'){
+  say('Bluefy cannot restore saved devices here. Tap Connect.');return;
+ }
+ restoreRunning=true;
+ try{
+  const devices=await navigator.bluetooth.getDevices();
+  let saved;try{saved=localStorage.getItem('jeepDeviceId')}catch{}
+  const candidate=devices.find(d=>saved&&d.id===saved)
+    ||devices.find(d=>d.name==='Jeep-Test')
+    ||(devices.length===1&&!devices[0].name?devices[0]:null);
+  if(!candidate){say('No saved Jeep found. Tap Connect once to authorise it.');return}
+  if(!dev||dev.id!==candidate.id){dev=candidate;watch(dev)}
+  await connect(true);
+ }catch(e){say('Restore failed: '+(e.name||'Bluetooth error')+'. Tap Connect.')}
+ finally{restoreRunning=false}
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)restore()});
 restore();
-say(demo?'Preview only: this browser cannot use Bluetooth. Open the page in Bluefy to control the board.':'Tap Connect when you are near the board.');draw();
+if(demo)say('Preview only: open the page in Bluefy to control the board.');draw();
 if('serviceWorker'in navigator&&window.top===window&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 }</script></body></html>
