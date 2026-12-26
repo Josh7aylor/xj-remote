@@ -62,57 +62,84 @@ legend{float:left;margin-right:auto;padding:0;color:var(--dim)}
 <button class="k" type="button" id="unlock"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.8"/></svg><b>Unlock</b></button>
 <button class="k" type="button" id="lights"><svg viewBox="0 0 24 24"><path d="M12 5h3a7 7 0 0 1 0 14h-3zM8 7l-5-1M8 12H3M8 17l-5 1"/></svg><span><b>Lights</b><br><small></small></span></button>
 <button class="k" type="button" id="spare"><svg viewBox="0 0 24 24"><path d="M12 3v8M7 6.3a8 8 0 1 0 10 0"/></svg><span><b>Spare</b><br><small></small></span></button>
-<fieldset><legend style="line-height:44px">Paint</legend><span id="paint" style="display:flex;flex-wrap:wrap"></span></fieldset></main>
+<fieldset><legend style="line-height:44px">Paint</legend><span id="paint" style="display:flex;flex-wrap:wrap"></span></fieldset>
+<details id="diagnostics" style="grid-column:1/-1;color:var(--dim)">
+<summary>Bluetooth diagnostics</summary>
+<p id="capabilities"></p>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+<button type="button" id="choose" style="background:var(--key);padding:10px;border-radius:8px">Choose board</button>
+<button type="button" id="disconnect" style="background:var(--key);padding:10px;border-radius:8px">Disconnect</button>
+<button type="button" id="clearlog" style="background:var(--key);padding:10px;border-radius:8px">Clear log</button>
+</div><pre id="log" style="white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 monospace" aria-live="polite"></pre>
+</details></main>
+<script src="bluetooth-link.js"></script>
 <script>{
-const $=i=>document.getElementById(i),U=n=>`6e40000${n}-b5a3-f393-e0a9-e50e24dcca9e`,ids=['lock','unlock','lights','spare'];
-const ble=!!navigator.bluetooth,st={lights:null,spare:null};let dev,rx,wait,timer,demo=!ble,busy=false;
-const say=t=>$('msg').textContent=t,done=()=>{clearTimeout(timer);if(wait)$(wait).classList.remove('wait');wait=null};
-function draw(){for(const k of['lights','spare']){$(k).classList.toggle('on',!!st[k]);$(k).setAttribute('aria-pressed',!!st[k]);$(k).querySelector('small').textContent=st[k]===null?'Tap to switch':st[k]?'On':'Off'}
- $('scene').classList.toggle('lights',!!st.lights);const b=$('link');b.dataset.on=rx?1:0;b.textContent=demo?'Preview':busy?'Connecting':rx?'Connected':dev?'Reconnect':'Connect'}
-function heard(t){for(const l of t.trim().split('\n')){const m=/^(\w+) (on|off)$/i.exec(l.trim());if(!m)continue;const k=m[1].toLowerCase(),on=m[2].toLowerCase()==='on';if(!ids.includes(k))continue;
- if(k in st)st[k]=on;else if(on){const s=$('scene');s.classList.remove('flash');void s.getBoundingClientRect();s.classList.add('flash')}
- if(wait===k)done();say(k in st?`${m[1]} ${on?'on':'off'}`:k==='lock'?'Lock sent':'Unlock sent');draw()}}
-function lost(){rx=null;done();st.lights=st.spare=null;say('Disconnected. Trying to reconnect…');draw();schedule()}
-let retry;
-function schedule(){clearTimeout(retry);retry=setTimeout(()=>{if(dev&&!rx&&!busy)connect(true)},5000)}
-function watch(d){d.addEventListener('gattserverdisconnected',lost)}
-async function connect(automatic=false){if(demo||busy||rx)return;busy=true;say(automatic?'Reconnecting to Jeep…':'Connecting to Jeep…');draw();
- try{if(!dev){if(automatic){busy=false;draw();return}dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});watch(dev)}
-  const s=await(await dev.gatt.connect()).getPrimaryService(U(1)),tx=await s.getCharacteristic(U(3));
-  tx.addEventListener('characteristicvaluechanged',e=>heard(new TextDecoder().decode(e.target.value)));await tx.startNotifications();rx=await s.getCharacteristic(U(2));try{localStorage.setItem('jeepDeviceId',dev.id)}catch{}say('Connected and ready.')}
- catch(e){rx=null;try{dev?.gatt.disconnect()}catch{}say(e.name==='NotFoundError'?'No board picked. Tap Connect to try again.':'Could not connect. Close other Bluetooth apps, move closer and try again.')}
- busy=false;draw();if(automatic&&!rx)schedule()}
-async function press(k){if(wait)return;if(demo)return heard(`${k[0].toUpperCase()+k.slice(1)} ${k in st&&st[k]?'off':'ON'}`);
- if(!rx){say('Not connected yet. Tap Connect first.');return}
- wait=k;$(k).classList.add('wait');timer=setTimeout(()=>{done();say('No reply from the board, so it may not have worked.')},2500);
- const d=new TextEncoder().encode(k+'\n');try{await(rx.writeValueWithResponse?rx.writeValueWithResponse(d):rx.writeValue(d))}catch{done();say('That did not send. Check the PIN was accepted, then reconnect.')}}
-ids.forEach(k=>$(k).addEventListener('click',()=>press(k)));$('link').addEventListener('click',()=>connect());
+const $=i=>document.getElementById(i),ids=['lock','unlock','lights','spare'];
+const ble=!!navigator.bluetooth,st={lights:null,spare:null};
+let wait=null,timer=null;
+const say=t=>$('msg').textContent=t;
+const done=()=>{clearTimeout(timer);if(wait)$(wait).classList.remove('wait');wait=null};
+const entries=[];
+function log(message){
+ entries.push(new Date().toLocaleTimeString()+' '+message);
+ if(entries.length>50)entries.shift();
+ $('log').textContent=entries.join('\n');
+}
+let storage;try{storage=window.localStorage}catch{}
+const link=new XJBluetooth.Link({bluetooth:navigator.bluetooth,storage,log,
+ visible:()=>!document.hidden,
+ changed:state=>{
+  if(state==='idle'){done();st.lights=st.spare=null}
+  say(({idle:'Disconnected. Tap Connect to retry.',connecting:'Connecting to Jeep…',
+   waiting:'Waiting to retry…',connected:'Connected and ready.'})[state]);draw();
+ },
+ received:heard
+});
+function draw(){
+ for(const k of ['lights','spare']){
+  $(k).classList.toggle('on',!!st[k]);$(k).setAttribute('aria-pressed',String(!!st[k]));
+  $(k).querySelector('small').textContent=st[k]===null?'Tap to switch':st[k]?'On':'Off';
+ }
+ $('scene').classList.toggle('lights',!!st.lights);
+ const b=$('link');b.dataset.on=link.state==='connected'?'1':'0';
+ b.textContent=!ble?'Preview':link.state==='connected'?'Connected':link.state==='connecting'?'Connecting':link.state==='waiting'?'Retry now':'Connect';
+ $('choose').disabled=!ble||link.state==='connecting'||link.state==='connected';
+ $('disconnect').disabled=!ble;
+}
+function heard(t){
+ for(const l of t.trim().split('\n')){
+  const m=/^(\w+) (on|off)$/i.exec(l.trim());if(!m)continue;
+  const k=m[1].toLowerCase(),on=m[2].toLowerCase()==='on';if(!ids.includes(k))continue;
+  if(k in st)st[k]=on;else if(on){const s=$('scene');s.classList.remove('flash');void s.getBoundingClientRect();s.classList.add('flash')}
+  if(wait===k)done();
+  say(k in st?`${m[1]} ${on?'on':'off'}`:`Board reported ${k} ${on?'on':'off'}`);draw();
+ }
+}
+async function press(k){
+ if(wait)return;
+ if(!ble)return heard(`${k} ${k in st&&st[k]?'off':'on'}`);
+ const tx=link.tx;
+ if(!tx||link.state!=='connected'){say('Not connected. Tap Connect first.');return}
+ wait=k;$(k).classList.add('wait');
+ timer=setTimeout(()=>{done();say('No board reply. Check the actual state before trying again.');log('Command reply timed out: '+k)},2500);
+ const data=new TextEncoder().encode(k+'\n');
+ try{await(tx.writeValueWithResponse?tx.writeValueWithResponse(data):tx.writeValue(data))}
+ catch(e){done();log('Write failed: '+e.name+': '+e.message);say('Write failed. Check the actual state before retrying.')}
+}
+ids.forEach(k=>$(k).addEventListener('click',()=>press(k)));
+$('link').addEventListener('click',()=>{if(link.state!=='connected'&&link.state!=='connecting'&&ble){if(!link.device)void link.choose();else void link.reconnect()}});
+$('choose').addEventListener('click',()=>void link.choose());
+$('disconnect').addEventListener('click',()=>link.stop());
+$('clearlog').addEventListener('click',()=>{entries.length=0;$('log').textContent=''});
+$('capabilities').textContent='Web Bluetooth: '+(ble?'available':'unavailable')+' · Saved-device lookup: '+(typeof navigator.bluetooth?.getDevices==='function'?'available':'unavailable')+' · Secure context: '+(window.isSecureContext?'yes':'no');
 const paints=[['Red','#8d1f24'],['Forest green','#1f4a3a'],['White','#e9e4da'],['Black','#26222a'],['Blue','#24497d'],['Silver','#9a9da3']];
 let c='#8d1f24';try{c=localStorage.getItem('paint')||c}catch{}
 const paint=v=>{c=v;document.documentElement.style.setProperty('--paint',v);document.querySelectorAll('.p').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));try{localStorage.setItem('paint',v)}catch{}};
 $('paint').innerHTML=paints.map(([n,v])=>`<button class="p" type="button" data-v="${v}" aria-label="${n}" style="--c:${v}"><i></i></button>`).join('');
 $('paint').addEventListener('click',e=>{const b=e.target.closest('.p');if(b)paint(b.dataset.v)});paint(c);
-let restoreRunning=false;
-async function restore(){
- if(demo||busy||rx||restoreRunning)return;
- if(typeof navigator.bluetooth.getDevices!=='function'){
-  say('Bluefy cannot restore saved devices here. Tap Connect.');return;
- }
- restoreRunning=true;
- try{
-  const devices=await navigator.bluetooth.getDevices();
-  let saved;try{saved=localStorage.getItem('jeepDeviceId')}catch{}
-  const candidate=devices.find(d=>saved&&d.id===saved)
-    ||devices.find(d=>d.name==='Jeep-Test')
-    ||(devices.length===1&&!devices[0].name?devices[0]:null);
-  if(!candidate){say('No saved Jeep found. Tap Connect once to authorise it.');return}
-  if(!dev||dev.id!==candidate.id){dev=candidate;watch(dev)}
-  await connect(true);
- }catch(e){say('Restore failed: '+(e.name||'Bluetooth error')+'. Tap Connect.')}
- finally{restoreRunning=false}
-}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)restore()});
-restore();
-if(demo)say('Preview only: open the page in Bluefy to control the board.');draw();
-if('serviceWorker'in navigator&&window.top===window&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+document.addEventListener('visibilitychange',()=>link.visibilityChanged());
+if(!ble)say('Preview only: open this page in Bluefy to control the board.');
+else {say('Looking for saved board…');void link.restore().then(()=>{if(link.state==='idle')say('Open Bluetooth diagnostics and choose your board.')})}
+draw();
+if('serviceWorker'in navigator&&window.top===window&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(e=>log('Offline cache registration failed: '+e.name));
 }</script></body></html>
